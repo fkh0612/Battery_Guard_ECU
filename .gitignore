@@ -1,0 +1,25 @@
+# Source tarballs & downloaded archives
+linux_image/**/*.tar.*
+uboot_image/**/*.tar.*
+tf-a_image/**/*.tar.*
+
+# Buildroot build outputs, downloads & backup configs
+buildroot/**/output/
+buildroot/**/dl/
+buildroot/**/.config.bak*
+buildroot/**/..config.tmp
+
+# TF-A build directory (final flashable binaries are kept in /images)
+tf-a_image/**/build/
+
+# Rootfs & disk images
+*.ext2
+*.ext3
+*.ext4
+*.sdcard
+
+# Backup & temporary files
+*.old
+*.swp
+*~
+.DS_Store
