@@ -10,7 +10,7 @@
   - **TF-A (`tf-a-stm32mp-2.2.r1`)**：裁剪并适配 `stm32mp157d-atk` 设备树（电源管理、DDR、SDMMC/eMMC），构建 `serialboot` 与 `trusted` 启动镜像。
   - **U-Boot (`u-boot-stm32mp-2020.01`)**：移植 `stm32mp15_atk_trusted_defconfig` 与 `stm32mp157d-atk` 设备树，打通板级外设初始化与内核引导链路。
   - **Linux Kernel (`linux-stm32mp-5.4.31`)**：裁剪并定制 `stm32mp1_atk_defconfig` 及 `stm32mp157d-atk.dts/.dtsi`，成功引导内核启动。
-  - **Rootfs (`Buildroot 2020.02.6`)**：定制 `stm32mp157d_atk_defconfig`（Cortex-A7 NEON-VFPV4、外部 ARM GCC 9.2 工具链、`mdev` 动态设备管理、`kmod` 模块工具，并修复高版本宿主机 glibc 2.34+ 下 `m4`/`fakeroot` 编译兼容问题），制作最小可启动 `ext4` 根文件系统，开发板完整启动验证通过。
+  - **Rootfs (`Buildroot 2020.02.6`)**：定制 `stm32mp157d_atk_defconfig`（Cortex-A7 NEON-VFPV4、外部 ARM GCC 9.2 工具链、`mdev` 动态设备管理、`kmod` 模块工具，制作最小可启动 `ext4` 根文件系统，开发板完整启动验证通过。
 - [ ] **阶段二：核心 BSP 驱动与车载子系统开发（进行中）**
   - `battmon.ko`：基于 `i2c_driver` + `regmap_i2c` 的 TI INA226 驱动、`ALERT` 引脚 `threaded_irq` 毫秒级硬件告警、单调时钟欠压兜底与启动瞬态跌落防误切、per-fd 字符设备。
   - `mpu9250_guard.ko`：基于 `spi_driver` + `regmap_spi` + `hwmon` 的碰撞紧急断载（>3g）、行车/驻车振动识别与节点板温监控。
