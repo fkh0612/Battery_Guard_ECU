@@ -23,3 +23,14 @@ tf-a_image/**/build/
 *.swp
 *~
 .DS_Store
+
+# Out-of-tree driver build outputs & test binaries
+my_drivers/**/*.o
+my_drivers/**/*.ko
+my_drivers/**/*.mod
+my_drivers/**/*.mod.c
+my_drivers/**/.*.cmd
+my_drivers/**/Module.symvers
+my_drivers/**/modules.order
+my_drivers/**/*testAPP
+
