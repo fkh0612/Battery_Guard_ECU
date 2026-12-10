@@ -34,3 +34,9 @@ my_drivers/**/Module.symvers
 my_drivers/**/modules.order
 my_drivers/**/*testAPP
 
+# LVGL vendor checkout & UI build outputs
+app/battui/lvgl/
+app/battui/build/
+app/battui/battui
+
+

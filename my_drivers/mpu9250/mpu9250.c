@@ -1,8 +1,4 @@
-/***************************************************************
-文件名		: mpu9250.c
-作者	  	: fkh
-描述	   	: MPU9250 SPI 驱动程序（基于 regmap_spi，读取加速度与温度）
-***************************************************************/
+/*mpu9250驱动*/
 #include <linux/spi/spi.h>
 #include <linux/regmap.h>
 #include <linux/kernel.h>
@@ -50,7 +46,7 @@ static int mpu9250_readdata(struct mpu9250_dev *dev)
 	ret = regmap_bulk_read(dev->regmap, MPU9250_ACCEL_XOUT_H, data, sizeof(data));
 	if (ret)
 		return ret;
-
+	/*手动把大端数据换成小端数据*/
 	dev->acc_x = (signed short)((data[0] << 8) | data[1]);
 	dev->acc_y = (signed short)((data[2] << 8) | data[3]);
 	dev->acc_z = (signed short)((data[4] << 8) | data[5]);
@@ -162,9 +158,6 @@ static int mpu9250_probe(struct spi_device *spi)
 {
 	struct mpu9250_dev *dev;
 	int ret;
-
-	dev_info(&spi->dev, "MPU9250 probe start: bus=%d cs=%d\n",
-		 spi->master->bus_num, spi->chip_select);
 
 	dev = devm_kzalloc(&spi->dev, sizeof(*dev), GFP_KERNEL);
 	if (!dev)
