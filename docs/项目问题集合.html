@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Battery Guard ECU 项目问题与解决方案集合</title>
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 15mm 18mm 15mm;
+    @top-left {
+      content: "Battery Guard ECU — STM32MP157 Linux BSP";
+      font-family: "Noto Sans CJK SC", sans-serif;
+      font-size: 8pt;
+      color: #64748b;
+    }
+    @top-right {
+      content: "工程排障与面试复盘手册";
+      font-family: "Noto Sans CJK SC", sans-serif;
+      font-size: 8pt;
+      color: #64748b;
+    }
+    @bottom-center {
+      content: "第 " counter(page) " 页 / 共 " counter(pages) " 页";
+      font-family: "Noto Sans CJK SC", sans-serif;
+      font-size: 8pt;
+      color: #64748b;
+    }
+  }
+
+  @page :first {
+    @top-left { content: none; }
+    @top-right { content: none; }
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    font-size: 9.8pt;
+    line-height: 1.58;
+    color: #1e293b;
+    margin: 0;
+    padding: 0;
+  }
+
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
+    color: #f8fafc;
+    padding: 18px 22px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+  }
+  .hero h1 {
+    margin: 0 0 6px 0;
+    font-size: 17pt;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+  }
+  .hero .subtitle {
+    margin: 0 0 10px 0;
+    font-size: 9.5pt;
+    color: #cbd5e1;
+  }
+  .meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 8.5pt;
+    color: #93c5fd;
+  }
+  .meta-pill {
+    background: rgba(255, 255, 255, 0.12);
+    padding: 2px 8px;
+    border-radius: 4px;
+  }
+
+  h2 {
+    font-size: 12pt;
+    color: #0f172a;
+    border-left: 4px solid #2563eb;
+    padding-left: 9px;
+    margin: 16px 0 8px 0;
+    page-break-after: avoid;
+  }
+
+  h3 {
+    font-size: 10.2pt;
+    color: #1e3a8a;
+    margin: 10px 0 5px 0;
+    page-break-after: avoid;
+  }
+
+  p {
+    margin: 4px 0 7px 0;
+  }
+
+  ul, ol {
+    margin: 4px 0 8px 0;
+    padding-left: 20px;
+  }
+  li {
+    margin-bottom: 3px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0 12px 0;
+    font-size: 8.8pt;
+    break-inside: avoid;
+  }
+  th, td {
+    border: 1px solid #cbd5e1;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: #f1f5f9;
+    color: #0f172a;
+    font-weight: 700;
+  }
+
+  code {
+    font-family: "DejaVu Sans Mono", "Consolas", monospace;
+    font-size: 8.5pt;
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+
+  pre {
+    font-family: "DejaVu Sans Mono", "Consolas", monospace;
+    font-size: 8.1pt;
+    line-height: 1.45;
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 6px 0 10px 0;
+    break-inside: avoid;
+  }
+
+  .issue-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    border-left: 5px solid #2563eb;
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin: 16px 0 10px 0;
+    break-inside: avoid;
+    page-break-after: avoid;
+  }
+  .issue-header.critical {
+    background: #fef2f2;
+    border-color: #fecaca;
+    border-left-color: #dc2626;
+  }
+  .issue-title {
+    font-size: 11.2pt;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .badge {
+    font-size: 8pt;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    white-space: nowrap;
+  }
+  .badge.red {
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+
+  .box {
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin: 8px 0;
+    break-inside: avoid;
+  }
+  .box.warn {
+    background: #fffbeb;
+    border-color: #fde68a;
+    border-left: 4px solid #d97706;
+  }
+  .box.tip {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    border-left: 4px solid #16a34a;
+  }
+  .box.interview {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    border-left: 4px solid #475569;
+  }
+  .box-title {
+    font-weight: 700;
+    font-size: 9.2pt;
+    margin-bottom: 4px;
+    color: #0f172a;
+  }
+
+  .page-break {
+    page-break-before: always;
+  }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <h1>Battery Guard ECU — 项目问题与解决方案集合</h1>
+  <div class="subtitle">基于正点原子 STM32MP157D（Linux 5.4.31）车载 12V 电源管理节点 BSP 排障与面试复盘手册</div>
+  <div class="meta-bar">
+    <span class="meta-pill">平台：STM32MP157D (Cortex-A7)</span>
+    <span class="meta-pill">内核：Linux 5.4.31</span>
+    <span class="meta-pill">文档版本：v1.0</span>
+    <span class="meta-pill">更新日期：2026-12-13</span>
+  </div>
+</div>
+
+<h2>问题索引总览</h2>
+<table>
+  <thead>
+    <tr>
+      <th style="width: 10%;">编号</th>
+      <th style="width: 28%;">模块 / 子系统</th>
+      <th style="width: 38%;">核心问题现象与隐患</th>
+      <th style="width: 24%;">解决核心 / 面试关键词</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Q-01</strong></td>
+      <td><code>battmon.ko</code> (I2C + IRQ)</td>
+      <td>INA226 <code>ALERT</code> 过压中断只上报事件未立刻切继电器，存在最多 50ms 延迟断载安全隐患</td>
+      <td><code>threaded_irq</code> 即时拉低 GPIO + <code>relay_manual</code> 锁存防误吸回</td>
+    </tr>
+    <tr>
+      <td><strong>Q-02</strong></td>
+      <td><code>battmon.ko</code> (并发控制)</td>
+      <td><code>mutex</code> 之外为何还要套一层 <code>spinlock</code>，<code>read()</code> 为什么不共用同一把 <code>mutex</code></td>
+      <td>慢速 I2C 超时与微秒级快照读取解耦、防 Torn Read、锁嵌套序</td>
+    </tr>
+    <tr>
+      <td><strong>Q-03</strong></td>
+      <td><code>beep.ko</code> (pinctrl + gpiod)</td>
+      <td><code>modprobe beep</code> 报 <code>pin PC7 already requested (-22)</code> 且蜂鸣器上电长鸣</td>
+      <td>STM32 <code>strict pinmux</code> 互斥、<code>GPIO_ACTIVE_LOW</code> 极性匹配</td>
+    </tr>
+    <tr>
+      <td><strong>Q-04</strong></td>
+      <td>LCD + GT911 (DRM + Input)</td>
+      <td>无 <code>/dev/fb0</code> 节点；4.3 寸无丝印电容屏驱动与触控调试无输出</td>
+      <td><code>DRM_FBDEV_EMULATION=y</code>、RGB565、GT911 <code>ACTIVE_HIGH</code> 复位</td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- ==================== 问题 01 ==================== -->
+<div class="issue-header critical">
+  <div class="issue-title">Q-01：INA226 ALERT 过压中断“只上报、未立刻断载”导致的 50ms 安全延迟问题</div>
+  <span class="badge red">核心重点 · 新发现</span>
+</div>
+
+<h3>1. 问题背景与发现</h3>
+<p>在 <code>battmon.c</code> 驱动最初的双路径架构中，中断与周期任务的分工如下：</p>
+<ul>
+  <li><strong>快路径（<code>battmon_alert_irq</code> 线程化中断）</strong>：INA226 硬件比较器检测到总线电压超过 <code>over_mv</code>（15.0V）后立即拉低 <code>ALERT</code> 引脚（<code>PI3</code> 下降沿）。原始实现只读取 <code>0x06</code> 清锁存、读取 <code>0x02</code> 瞬时高压并置位 <code>BM_EV_OVER</code> 唤醒用户态报警。</li>
+  <li><strong>慢路径（<code>battmon_work_fn</code> 50ms 周期 <code>delayed_work</code>）</strong>：每隔 50ms 采样 V/I/P、运行状态机并调用 <code>gpiod_set_value_cansleep(dev-&gt;load_gpio, new_relay)</code> 控制继电器。</li>
+</ul>
+<p><strong>安全隐患：</strong>在代码审查中发现，过压发生后快路径已经以毫秒级响应进入了允许睡眠的中断线程，但真正切断继电器的动作却还要等用户态或下一轮 <code>delayed_work</code> 处理，<strong>最坏存在约 50ms 的保护盲区</strong>；如果电源突发危险过压（如汽车发电机调节器失效飙到 16V+），延迟断载可能导致后级 12V 车载电子负载被烧毁。</p>
+
+<h3>2. 架构权衡与可行性分析</h3>
+<ul>
+  <li><strong>为什么原始模板没有在中断里直接切？</strong> 汽车电子需权衡“防瞬态毛刺误切”与“硬过压保护”：INA226 比较器无时间防抖，若门限设在正常充电波动边缘，数毫秒毛刺可能误切断行车记录仪等负载。</li>
+  <li><strong>硬保护场景下的正解：</strong> 本节点保护对象为非关键辅助负载，且 <code>ALERT</code> 门限对应危险过压（15.0V / 15.5V），因此<strong>安全优先于防毛刺</strong>；同时因为 <code>battmon_alert_irq</code> 通过 <code>devm_request_threaded_irq()</code> 运行在<strong>内核线程上下文</strong>且已持有 <code>dev-&gt;lock</code>，<strong>完全允许调用可睡眠的 <code>gpiod_set_value_cansleep()</code></strong>。</li>
+  <li><strong>易踩的二次坑（防 50ms 后自动吸合）：</strong> 如果仅在中断里把 <code>load_gpio</code> 拉低，50ms 后 <code>battmon_work_fn</code> 跑完状态机时发现当前模式仍为自动且未触发 30s 欠压，可能会把继电器<strong>重新吸合</strong>，造成危险脉冲！必须同步设置锁存标志 <code>dev-&gt;relay_manual = 0</code> 锁定断开态，直到人工确认清除告警或通过 <code>ioctl(BATTMON_IOC_SET_RELAY, -1)</code> 切回自动。</li>
+</ul>
+
+<h3>3. 处理方法与修复代码</h3>
+<p>在 <code>battmon_alert_irq()</code> 中确认 <code>INA226_MASK_AFF</code> 置位后，立刻执行硬切断、锁存保护与统计更新：</p>
+
+<pre>if (regmap_read(dev-&gt;regmap, INA226_REG_MASK_ENABLE, &amp;mask_val) == 0 &amp;&amp;
+    (mask_val &amp; INA226_MASK_AFF)) {
+    regmap_read(dev-&gt;regmap, INA226_REG_BUS_VOLTAGE, &amp;vbus_raw);
+
+    /* 1. 毫秒级硬切断继电器，不再等待 50ms delayed_work */
+    gpiod_set_value_cansleep(dev-&gt;load_gpio, 0);
+    /* 2. 锁存为手动断开态，防止 50ms 后 work_fn 状态机将其自动吸回 */
+    dev-&gt;relay_manual = 0;
+
+    spin_lock_irqsave(&amp;dev-&gt;spinlock, flags);
+    dev-&gt;irq_count++;
+    dev-&gt;cut_count++;
+    dev-&gt;state.raw_voltage_mv = ((s32)vbus_raw * 5) / 4;
+    dev-&gt;state.relay          = 0;
+    dev-&gt;state.status         = BM_CUTOFF;
+    dev-&gt;state.events        |= BM_EV_OVER;
+    dev-&gt;state.ts_ns          = ktime_get_real_ns();
+    dev-&gt;state.seq++;
+    spin_unlock_irqrestore(&amp;dev-&gt;spinlock, flags);
+
+    wake_up_interruptible(&amp;dev-&gt;wq);
+}</pre>
+
+<h3>4. 台架实测验证方法</h3>
+<ul>
+  <li><strong>逻辑分析仪抓波：</strong> 通道 CH0 接 <code>PI3</code>（INA226 <code>ALERT</code> 引脚），通道 CH1 接 <code>PI0</code>（继电器控制引脚），设置 CH0 下降沿触发。</li>
+  <li><strong>触发与指标：</strong> 将数控可调电源电压调高越过 15.0V，观察 CH0 拉低到 CH1 拉低断电的端到端延迟应缩短至 <strong>1～2ms 级别</strong>（消除了 50ms 轮询延迟），同时检查 <code>cat /proc/interrupts | grep battmon</code> 计数 +1、继电器在 50ms 后不发生反弹吸合。</li>
+</ul>
+
+<div class="box interview">
+  <div class="box-title">面试复盘话术（STAR 总结）</div>
+  “在设计 INA226 驱动时，最初我把状态机和继电器 GPIO 控制全放在 50ms 的 <code>delayed_work</code> 慢路径里，<code>ALERT</code> 中断只负责清锁存和通知用户态。后来 Code Review 时意识到，既然已经用了允许睡眠的 <code>threaded_irq</code>，让过压保护白白多等 50ms 是明显的安全隐患。于是我直接在中断线程里先拉低 <code>load_gpio</code> 实现 1~2ms 级硬断载，同时把 <code>relay_manual</code> 置 0 锁存防止 50ms 后周期任务误吸合回去，最后用逻辑分析仪抓 <code>ALERT</code> 到继电器脚的下降沿延迟验证了效果。”
+</div>
+
+<!-- ==================== 问题 02 ==================== -->
+<div class="issue-header">
+  <div class="issue-title">Q-02：为什么驱动里同时使用 mutex 和 spinlock，read() 不共用同一把 mutex？</div>
+  <span class="badge">并发架构 · 面试高频</span>
+</div>
+
+<h3>1. 疑惑点</h3>
+<p><code>battmon_work_fn()</code>、<code>battmon_alert_irq()</code>、<code>battmon_ioctl()</code> 都已经获取了 <code>mutex lock</code>，为什么写 <code>dev-&gt;state</code> 快照前还要在内层再加一把 <code>spinlock_t spinlock</code>？直接让 <code>battmon_read()</code> 也加同一把 <code>mutex</code> 岂不是更简单？</p>
+
+<h3>2. 原因剖析</h3>
+<table>
+  <thead>
+    <tr>
+      <th style="width: 24%;">执行路径</th>
+      <th style="width: 24%;">外层 <code>mutex lock</code></th>
+      <th style="width: 24%;">内层 <code>spinlock</code></th>
+      <th style="width: 28%;">设计意图</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>work_fn / alert_irq / ioctl</code></td>
+      <td>全程持有（含 I2C / GPIO）</td>
+      <td>仅拷快照时持有数微秒</td>
+      <td>串行化慢速硬件总线访问</td>
+    </tr>
+    <tr>
+      <td><code>battmon_read()</code>（读者）</td>
+      <td><strong>不持有</strong></td>
+      <td>仅拷快照时持有数微秒</td>
+      <td>微秒级无阻塞读取一致快照</td>
+    </tr>
+  </tbody>
+</table>
+<ul>
+  <li><strong>直接原因（防 Torn Read 撕裂读）：</strong> 因为 <code>battmon_read()</code> 不拿 <code>mutex</code>，若不加内层 <code>spinlock</code>，写者刚更新 <code>voltage_mv</code> 还没更新 <code>current_ma</code> 时读者恰好拷贝，就会拼出“新电压 + 旧电流”的错位帧。</li>
+  <li><strong>不让 <code>read()</code> 共用 <code>mutex</code> 的工程原因（防慢速 I/O 拖死读者）：</strong> I2C 传输本身需 1～2ms；在<strong>热拔 SDA 线故障注入</strong>时，I2C 控制器等待超时可能卡住数百毫秒。若 <code>read()</code> 共用同一把 <code>mutex</code>，连 <code>O_NONBLOCK</code> 非阻塞读者也会被死死卡住，导致用户态日志、看门狗喂狗与 CAN 发送全面阻塞。</li>
+</ul>
+
+<div class="box warn">
+  <div class="box-title">锁嵌套铁律（严防死锁与原子睡眠崩溃）</div>
+  加锁顺序必须严格遵守：<strong>先外层 <code>mutex_lock</code> → 再内层 <code>spin_lock_irqsave</code> → 先 <code>spin_unlock_irqrestore</code> → 再 <code>mutex_unlock</code></strong>。绝对禁止持有自旋锁时去获取 <code>mutex</code> 或调用 <code>copy_to_user()</code> / <code>regmap_read()</code> / <code>gpiod_set_value_cansleep()</code>。
+</div>
+
+<!-- ==================== 问题 03 ==================== -->
+<div class="issue-header">
+  <div class="issue-title">Q-03：modprobe beep 报 pin PC7 already requested (-22) 且蜂鸣器长鸣</div>
+  <span class="badge">已解决 · 实测排障</span>
+</div>
+
+<h3>1. 故障现象</h3>
+<pre># modprobe beep
+stm32mp157-pinctrl soc:pin-controller@50002000: pin PC7 already requested by beep; cannot claim for GPIOC:39
+stm32mp157-pinctrl soc:pin-controller@50002000: pin-39 (GPIOC:39) status -22
+beep beep: get bp gpio failed: -22
+beep: probe of beep failed with error -22</pre>
+<p>驱动加载失败的同时，板载蜂鸣器一上电/加载就一直长鸣不止。</p>
+
+<h3>2. 根因分析</h3>
+<ol>
+  <li><strong>STM32MP157 strict pinmux 冲突：</strong> 设备树 <code>beep</code> 节点同时写了 <code>pinctrl-0 = &lt;&amp;beep_pins_a&gt;</code> 和 <code>bp-gpios</code>。进入 <code>probe()</code> 前 pinctrl 子系统先把 <code>PC7</code> 占为 <code>beep</code> 复用；进入 <code>probe()</code> 后 <code>devm_gpiod_get()</code> 又以 <code>GPIOC:39</code> 申请同一引脚，被 strict pinmux 拒绝并返回 <code>-EINVAL (-22)</code>。</li>
+  <li><strong>极性判断失误：</strong> <code>beep_pins_a</code> 配置了 <code>bias-pull-down</code> 下拉后蜂鸣器长鸣，实锤底板 <code>PC7</code> 为<strong>低电平导通（PNP 驱动）</strong>，设备树错配为了 <code>GPIO_ACTIVE_HIGH</code>。</li>
+</ol>
+
+<h3>3. 解决方法与收获</h3>
+<ul>
+  <li><strong>设备树精简：</strong> 删除纯 GPIO 引脚（<code>PC7</code>、继电器 <code>PI0</code>、触摸复位/中断脚等）多余的 <code>pinctrl-0/1</code> 引用，由 <code>gpiod</code> 自动托管复用；</li>
+  <li><strong>极性修正：</strong> 改为 <code>bp-gpios = &lt;&amp;gpioc 7 GPIO_ACTIVE_LOW&gt;;</code>，驱动代码保持 <code>GPIOD_OUT_LOW</code>（逻辑关闭）一行不改，加载后物理输出高电平静音、写 <code>1</code> 鸣响，随后与 MPU9250 联动 >3g 报警测试通过。</li>
+</ul>
+
+<!-- ==================== 问题 04 ==================== -->
+<div class="issue-header">
+  <div class="issue-title">Q-04：480×272 LCD 缺少 /dev/fb0 及无丝印电容屏驱动识别与触控排障</div>
+  <span class="badge">已解决 · Bring-up</span>
+</div>
+
+<h3>1. 问题点</h3>
+<ul>
+  <li><strong>显示层：</strong> 内核已开启 <code>CONFIG_DRM_STM=y</code> 与 <code>CONFIG_DRM_PANEL_SIMPLE=y</code>，但默认未开启 <code>CONFIG_DRM_FBDEV_EMULATION</code>，导致系统无 <code>/dev/fb0</code>，LVGL <code>fbdev</code> 后端无法打开显示设备；且 STM32 DRM fbdev 默认使用 16 位色深（<code>drm_fbdev_generic_setup(ddev, 16)</code>），需与 <code>LV_COLOR_DEPTH 16</code> 严格对齐。</li>
+  <li><strong>触控层：</strong> 4.3 寸屏背面触摸 IC 无激光丝印，无法直接确认是 Goodix（GT911）还是 FocalTech（FT5426）；同时运行 <code>hexdump /dev/input/event0</code> 时看似“划屏无输出”。</li>
+</ul>
+
+<h3>2. 解决方法</h3>
+<ul>
+  <li><strong>显示适配：</strong> 在 <code>menuconfig</code> 开启 <code>CONFIG_DRM_FBDEV_EMULATION=y</code>（同步进 <code>stm32mp1_atk_defconfig</code>），<code>lv_conf.h</code> 配 <code>LV_COLOR_DEPTH 16</code> 与双缓冲 <code>LV_USE_LINUX_FBDEV 1</code>，成功点亮 480×272 LVGL 仪表盘。</li>
+  <li><strong>触控识别与调试：</strong> 核对 Linux 5.4 <code>goodix.c</code> 与 <code>edt-ft5x06.c</code> 源码复位极性差异（<code>goodix.c</code> 的 <code>irq-gpios</code>/<code>reset-gpios</code> 均需 <code>GPIO_ACTIVE_HIGH</code>），先配 <code>goodix,gt911 @0x14</code> 即在 <code>dmesg</code> 读出 <code>ID 911, version: 1060</code>；随后改用无缓冲命令 <code>cat /dev/input/event0 | od -tx2 -An -w16</code> 验证 <code>ABS_X/ABS_Y</code> 坐标正常，在 LVGL 开启 <code>LV_USE_EVDEV 1</code>（并给 Makefile 补上 <code>-MMD -MP</code> 头文件自动依赖解决改 <code>lv_conf.h</code> 不重编问题），成功实现点击切继电器与消警。</li>
+</ul>
+
+<div class="box tip">
+  <div class="box-title">后续问题追加与 PDF 更新说明</div>
+  后续调通 <strong>INA226 实物校准、CAN FD（500K/2M）与 bus-off 短接恢复、24h 浸泡测试</strong> 时如遇到新问题，只需在 <code>docs/项目问题集合.html</code> 中按 <code>Q-05</code> 格式追加一节（及索引表一行），再运行下面一行命令即可立即重新生成最新版 PDF：<br>
+  <code>weasyprint /home/fkh/Battery_Guard_ECU/docs/项目问题集合.html /home/fkh/Battery_Guard_ECU/docs/项目问题集合.pdf</code>
+</div>
+
+</body>
+</html>
