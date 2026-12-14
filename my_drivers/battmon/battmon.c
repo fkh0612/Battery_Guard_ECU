@@ -15,9 +15,10 @@
 #include <linux/uaccess.h>
 #include <linux/ktime.h>
 #include <linux/of.h>
+#include <linux/delay.h>
 #include "battmon_uapi.h"
 
-#define BATTMON_NAME               "battmon"
+#define BATTMON_NAME	"battmon"
 
 /* INA226 寄存器地址 */
 #define INA226_REG_CONFIG          0x00 /* 配置寄存器 */
@@ -36,6 +37,14 @@
 #define INA226_MASK_AFF            BIT(4)
 #define INA226_MASK_LEN            BIT(0)
 
+/* 内部保护状态机 */
+enum battmon_fsm {
+	FSM_RUN = 0,     /* 正常运行（继电器吸合） */
+	FSM_CRANK_MASK,  /* 打火跌落后的 8s 屏蔽期（继电器吸合，不判欠压） */
+	FSM_UNDER_CUT,   /* 欠压切断态（继电器断开，等回差恢复） */
+	FSM_OVER_CUT,    /* 过压锁存态（继电器断开，等回落恢复） */
+};
+
 /* 核心数据结构 */
 struct battmon_dev {
 	dev_t devid;
@@ -49,19 +58,17 @@ struct battmon_dev {
 	struct mutex lock;              /* 保护 I2C、GPIO、阈值、状态机 */
 	spinlock_t spinlock;            /* 仅极短时间保护 state 快照拷贝 */
 	wait_queue_head_t wq;           /* 唤醒阻塞 read / poll */
-	enum battmon_status status;
 	struct battmon_state state;
 	struct delayed_work work;
 	/* 保护阈值 & 采样周期 */
 	struct battmon_thresholds th;
 	u32 sample_ms;
 	int relay_manual;               /* -1=自动, 0=强断, 1=强吸 */
-	/* 状态机内部计时（全部使用单调时钟 ktime_get_ns()） */
-	u64 under_since_ns;
-	u64 recover_since_ns;
-	u64 crank_since_ns;
-	u64 crank_mask_until_ns;        /* 8s 启动屏蔽窗截止时间 */
-	bool crank_reported;
+	/* 状态机内部计时 */
+	u64 boot_ns;                    /* probe 时刻，用于前 2s 上电屏蔽窗 */
+	enum battmon_fsm fsm;           /* 内部保护状态机 */
+	u32 hold_ms;                    /* 当前状态计时累加器 (ms) */
+	u32 crank_ms;                   /* 打火跌落 200ms 计时累加器 (ms) */
 	/* 调试统计（通过 sysfs 暴露） */
 	u64 samples, irq_count, i2c_errors, cut_count;
 };
@@ -126,22 +133,65 @@ static irqreturn_t battmon_alert_irq(int irq, void *data)
 {
 	struct battmon_dev *dev = data;
 	unsigned int mask_val = 0, vbus_raw = 0;
+	s32 mv;
+	bool should_cut = false;
 	unsigned long flags;
 
 	mutex_lock(&dev->lock);
-	/* 读 0x06 清锁存并确认 AFF 位 */
-	if (regmap_read(dev->regmap, INA226_REG_MASK_ENABLE, &mask_val) == 0 &&
-	    (mask_val & INA226_MASK_AFF)) {
-		regmap_read(dev->regmap, INA226_REG_BUS_VOLTAGE, &vbus_raw);
-		spin_lock_irqsave(&dev->spinlock, flags);
-		dev->irq_count++;
-		dev->state.raw_voltage_mv = ((s32)vbus_raw * 5) / 4;
-		dev->state.events |= BM_EV_OVER;
-		dev->state.ts_ns = ktime_get_real_ns();
-		dev->state.seq++;
-		spin_unlock_irqrestore(&dev->spinlock, flags);
-		wake_up_interruptible(&dev->wq);
+
+	/* 1. 读 0x06 清锁存并确认 AFF 位 */
+	if (regmap_read(dev->regmap, INA226_REG_MASK_ENABLE, &mask_val) != 0 ||
+	    !(mask_val & INA226_MASK_AFF))
+		goto out_unlock;
+
+	regmap_read(dev->regmap, INA226_REG_BUS_VOLTAGE, &vbus_raw);
+	mv = ((s32)vbus_raw * 5) / 4;
+
+	/* 2. 分级防尖峰判断（避开开机前 2s 浪涌，已在过压锁存态时不重复 msleep(20)） */
+	if (dev->fsm == FSM_OVER_CUT) {
+		dev->hold_ms = 0;
+	} else if (ktime_get_ns() - dev->boot_ns >= 2ULL * NSEC_PER_SEC) {
+		if (mv >= dev->th.over_mv + 1500) {
+			/* 极端高压 (>=16.5V)：毫秒级零延迟直切 */
+			should_cut = true;
+		} else if (mv >= dev->th.over_mv) {
+			/* 临界过压 (15.0~16.5V)：20ms 二次复核滤除瞬态毛刺 */
+			msleep(20);
+			if (regmap_read(dev->regmap, INA226_REG_BUS_VOLTAGE, &vbus_raw) == 0) {
+				mv = ((s32)vbus_raw * 5) / 4;
+				if (mv >= dev->th.over_mv)
+					should_cut = true;
+			}
+		}
 	}
+
+	/* 3. 确认过压后立刻切继电器并切入 FSM_OVER_CUT */
+	if (should_cut) {
+		if (dev->state.relay != 0)
+			gpiod_set_value_cansleep(dev->load_gpio, 0);
+		dev->fsm = FSM_OVER_CUT;
+		dev->hold_ms = 0;
+		dev->crank_ms = 0;
+		dev->cut_count++;
+	}
+
+	/* 4. 同步更新快照（连同 voltage_mv 和 relay 一起更新） */
+	spin_lock_irqsave(&dev->spinlock, flags);
+	dev->irq_count++;
+	dev->state.raw_voltage_mv = mv;
+	dev->state.voltage_mv = mv;
+	if (should_cut) {
+		dev->state.relay = 0;
+		dev->state.status = BM_CUTOFF;
+		dev->state.events |= BM_EV_OVER;
+	}
+	dev->state.ts_ns = ktime_get_real_ns();
+	dev->state.seq++;
+	spin_unlock_irqrestore(&dev->spinlock, flags);
+
+	wake_up_interruptible(&dev->wq);
+
+out_unlock:
 	mutex_unlock(&dev->lock);
 	return IRQ_HANDLED;
 }
@@ -152,9 +202,9 @@ static void battmon_work_fn(struct work_struct *work)
 	struct battmon_dev *dev = container_of(work, struct battmon_dev, work.work);
 	unsigned int v_raw = 0, i_raw = 0, p_raw = 0;
 	unsigned long flags;
-	u64 now_mono = ktime_get_ns(); /* 单调时钟 */
 	s32 raw_mv, filt_mv, ma, mw;
-	u8 new_relay, new_status;
+	u32 new_events = 0;
+	u8 new_relay = 1, new_status;
 	int ret;
 
 	mutex_lock(&dev->lock);
@@ -176,41 +226,136 @@ static void battmon_work_fn(struct work_struct *work)
 	}
 
 	raw_mv = ((s32)v_raw * 5) / 4;
-	ma = (s16)i_raw;
+	ma = -(s16)i_raw;      /* 放电为负、充电为正 */
 	mw = (s32)p_raw * 25;
-	/* EMA 软件一阶滤波（避免 C 整数除法 2/10==0） */
+
+	/* EMA 软件一阶滤波 (a = 0.2) */
 	filt_mv = dev->state.voltage_mv ?
 		  (dev->state.voltage_mv + ((raw_mv - dev->state.voltage_mv) * 2) / 10) :
 		  raw_mv;
-	new_relay = dev->state.relay;
 
-	if (dev->relay_manual >= 0)
-		new_relay = dev->relay_manual;
+	/* ==================== 状态机保护逻辑 ==================== */
+	switch (dev->fsm) {
+	case FSM_RUN:
+		new_relay = 1;
+
+		/* 1) 打火跌落检测：raw_mv < 9.5V 满 200ms -> 进入 8s 屏蔽态 */
+		if (raw_mv < dev->th.crank_mv) {
+			dev->crank_ms += dev->sample_ms;
+			if (dev->crank_ms >= 200) {
+				dev->fsm = FSM_CRANK_MASK;
+				dev->hold_ms = 0;
+				dev->crank_ms = 0;
+				new_events |= BM_EV_WEAK;
+				break;
+			}
+		} else {
+			dev->crank_ms = 0;
+		}
+
+		/* 2) 欠压检测：filt_mv < 11.8V 满 30s -> 进入欠压切断态 */
+		if (dev->relay_manual != 0 && filt_mv < dev->th.low_mv) {
+			dev->hold_ms += dev->sample_ms;
+			if (dev->hold_ms >= 30000) {
+				dev->fsm = FSM_UNDER_CUT;
+				dev->hold_ms = 0;
+				new_relay = 0;
+				dev->cut_count++;
+				new_events |= BM_EV_UNDER;
+			}
+		} else {
+			dev->hold_ms = 0;
+		}
+		break;
+
+	case FSM_CRANK_MASK:
+		new_relay = 1;
+
+		/* 还在打火就重置 8s；电压回来了就开始倒数 8s 回正常态 */
+		if (raw_mv < dev->th.crank_mv) {
+			dev->hold_ms = 0;
+		} else {
+			dev->hold_ms += dev->sample_ms;
+			if (dev->hold_ms >= 8000) {
+				dev->fsm = FSM_RUN;
+				dev->hold_ms = 0;
+			}
+		}
+		break;
+
+	case FSM_UNDER_CUT:
+		new_relay = 0;
+
+		/* 欠压回差恢复：filt_mv > 12.8V 满 10s -> 恢复供电 */
+		if (filt_mv > dev->th.recover_mv) {
+			dev->hold_ms += dev->sample_ms;
+			if (dev->hold_ms >= 10000) {
+				dev->fsm = FSM_RUN;
+				dev->hold_ms = 0;
+				new_relay = 1;
+				new_events |= BM_EV_RECOVER;
+			}
+		} else {
+			dev->hold_ms = 0;
+		}
+		break;
+
+	case FSM_OVER_CUT:
+		new_relay = 0;
+
+		/* 过压回差恢复：filt_mv <= (over_mv - 800mV) 满 5s -> 恢复供电 */
+		if (filt_mv <= dev->th.over_mv - 800) {
+			dev->hold_ms += dev->sample_ms;
+			if (dev->hold_ms >= 5000) {
+				dev->fsm = FSM_RUN;
+				dev->hold_ms = 0;
+				new_relay = 1;
+				new_events |= BM_EV_RECOVER;
+			}
+		} else {
+			dev->hold_ms = 0;
+		}
+		break;
+	}
+
+	/*
+	 * 手动控制优先级：
+	 * - relay_manual == 0（人工关断 / 碰撞切断）：永远保持断开，绝不自动吸回
+	 * - relay_manual == 1（人工强吸）：仅在未过压时生效，过压保护优先级最高
+	 * - relay_manual == -1（自动模式）：完全服从上面状态机结果
+	 */
+	if (dev->relay_manual == 0)
+		new_relay = 0;
+	else if (dev->relay_manual == 1 && dev->fsm != FSM_OVER_CUT)
+		new_relay = 1;
+
 	if (new_relay != dev->state.relay)
-		gpiod_set_value_cansleep(dev->load_gpio, new_relay);
+		gpiod_set_value_cansleep(dev->load_gpio, new_relay);	/*在里执行状态机出来的结果，更新继电器状态，状态机之后还要走一遍
+																手动控制优先级，手动控制优先与自动状态机*/
 
 	if (new_relay == 0) {
 		new_status = BM_CUTOFF;       /* 优先级 1：继电器已断开 -> 切断保护态 */
-	} else if (now_mono < dev->crank_mask_until_ns) {
-		new_status = BM_WEAK;         /* 优先级 2：还在 8s 启动屏蔽期内 -> 弱电瓶态 */
+	} else if (dev->fsm == FSM_CRANK_MASK) {
+		new_status = BM_WEAK;         /* 优先级 2：8s 启动屏蔽期内 -> 弱电瓶态 */
 	} else if (ma > 100) {
 		new_status = BM_CHARGING;     /* 优先级 3：电流 > +100mA -> 充电中 */
 	} else if (ma < -100) {
 		new_status = BM_DISCHARGING;  /* 优先级 4：电流 < -100mA -> 放电中 */
 	} else {
-		new_status = BM_NORMAL;       /* 优先级 5：电流在 -100~+100mA -> 静置正常 */
+		new_status = BM_NORMAL;       /* 优先级 5：静置正常 */
 	}
 
 	spin_lock_irqsave(&dev->spinlock, flags);
 	dev->samples++;
 	dev->i2c_errors = 0;
 	dev->state.raw_voltage_mv = raw_mv;
-	dev->state.voltage_mv     = filt_mv;
-	dev->state.current_ma     = ma;
-	dev->state.power_mw       = mw;
-	dev->state.relay          = new_relay;
-	dev->state.status         = new_status;
-	dev->state.ts_ns          = ktime_get_real_ns();
+	dev->state.voltage_mv = filt_mv;
+	dev->state.current_ma = ma;
+	dev->state.power_mw = mw;
+	dev->state.relay = new_relay;
+	dev->state.status = new_status;
+	dev->state.events |= new_events;
+	dev->state.ts_ns = ktime_get_real_ns();
 	dev->state.seq++;
 	spin_unlock_irqrestore(&dev->spinlock, flags);
 
@@ -314,7 +459,8 @@ static long battmon_ioctl(struct file *filp, unsigned int cmd, unsigned long arg
 			return -EFAULT;
 		mutex_lock(&dev->lock);
 		dev->relay_manual = (val < 0) ? -1 : (val ? 1 : 0);
-		if (dev->relay_manual >= 0) {
+		if (dev->relay_manual == 0 ||
+		    (dev->relay_manual == 1 && dev->fsm != FSM_OVER_CUT)) {
 			gpiod_set_value_cansleep(dev->load_gpio, dev->relay_manual);
 			spin_lock_irqsave(&dev->spinlock, flags);
 			dev->state.relay = dev->relay_manual;
@@ -363,7 +509,8 @@ static int battmon_probe(struct i2c_client *client, const struct i2c_device_id *
 	mutex_init(&dev->lock);
 	spin_lock_init(&dev->spinlock);
 	init_waitqueue_head(&dev->wq);
-
+	/*初始化上电时间戳，作为前 2s 上电屏蔽窗的参考*/
+	dev->boot_ns = ktime_get_ns();
 	/* 1. 初始化 regmap_i2c 与硬件 */
 	dev->regmap = devm_regmap_init_i2c(client, &ina226_regmap_cfg);
 	if (IS_ERR(dev->regmap)) {
