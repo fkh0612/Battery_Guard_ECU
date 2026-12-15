@@ -270,18 +270,23 @@ static void battmon_work_fn(struct work_struct *work)
 
 	case FSM_CRANK_MASK:
 		new_relay = 1;
+		dev->hold_ms += dev->sample_ms;
 
-		/* 还在打火就重置 8s；电压回来了就开始倒数 8s 回正常态 */
-		if (raw_mv < dev->th.crank_mv) {
+		/* 8s 打火屏蔽窗到期 */
+		if (dev->hold_ms >= 8000) {
 			dev->hold_ms = 0;
-		} else {
-			dev->hold_ms += dev->sample_ms;
-			if (dev->hold_ms >= 8000) {
+			if (dev->relay_manual != 0 && raw_mv < dev->th.crank_mv) {
+				/* 超过 8s 仍低于 9.5V：判定为严重亏电（非打火），直接切断保护 */
+				dev->fsm = FSM_UNDER_CUT;
+				new_relay = 0;
+				dev->cut_count++;
+				new_events |= BM_EV_UNDER;
+			} else {
+				/* 电压已抬回 9.5V 以上：打火结束，回到正常运行态 */
 				dev->fsm = FSM_RUN;
-				dev->hold_ms = 0;
 			}
 		}
-		break;
+		break;	
 
 	case FSM_UNDER_CUT:
 		new_relay = 0;
