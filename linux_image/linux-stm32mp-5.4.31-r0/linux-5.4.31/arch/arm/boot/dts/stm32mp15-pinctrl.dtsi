@@ -545,11 +545,35 @@
 		};
 	};
 
-	m_can1_sleep_pins_a: m_can1-sleep-0 {
+	m_can1_sleep_pins_a: m-can1-sleep-0 {
 		pins {
 			pinmux = <STM32_PINMUX('H', 13, ANALOG)>, /* CAN1_TX */
 				 <STM32_PINMUX('I', 9, ANALOG)>; /* CAN1_RX */
 		};
+	};
+
+	m_can2_pins_a: m-can2-0 {
+		pins1 {
+			pinmux = <STM32_PINMUX('B', 13, AF9)>;	/* CAN2_TX */
+			slew-rate = <1>;
+			drive-push-pull;
+			bias-disable;
+		};
+
+		pisn2 {
+			pinmux = <STM32_PINMUX('B', 12, AF9)>;
+			bias-disable;
+		};
+	};
+
+	m_can2_sleep_pins_a: m-can2-sleep-0 {
+		
+		pins {
+			pinmux = <STM32_PINMUX('B', 13, ANALOG)>,	/* CAN2_TX */
+					<STM32_PINMUX('B', 12, ANALOG)>;	/* CAN2_RX */
+		};
+
+		
 	};
 
 	pwm1_pins_a: pwm1-0 {

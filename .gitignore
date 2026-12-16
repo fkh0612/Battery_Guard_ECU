@@ -39,4 +39,9 @@ app/battui/lvgl/
 app/battui/build/
 app/battui/battui
 
+# battd build outputs & editor configs
+app/battd/battd
+app/battd/*.o
+**/.vscode/
+
 
